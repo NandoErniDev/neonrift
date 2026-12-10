@@ -1,5 +1,5 @@
 import {
-  TAU, clamp, lerp, rand, randInt, chance, pick, drawGlow, hexA, polyPath, Grid, shuffle, dist2,
+  TAU, clamp, lerp, rand, randInt, chance, pick, Grid, shuffle, dist2,
 } from './util.js';
 import {
   WEAPONS, WEAPON_BY_ID, PASSIVES, ENEMIES, SPAWN_TABLE, DIFFICULTIES, XP_NEED,
@@ -25,14 +25,13 @@ export class WorldBase {
     this.menuT = 0;
     this.t = 0;
     this.shake = 0;
-    this.t = 0;
+    this.reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.pendingLevels = 0;
     this.choices = null;
     this.diff = 'normal';
     this.diffCfg = DIFFICULTIES.normal;
     this.metaLevels = {};
     this.player = null;
-    this.nextBoss = 120;
     this.bossIndex = 0;
     this.spawnTimer = 0.5;
 
@@ -145,6 +144,7 @@ export class WorldBase {
       aim: 0,
       kills: 0,
       gold: 0,
+      rift: 0,
       revives: m.revive || 0,
     };
   }
@@ -155,7 +155,8 @@ export class WorldBase {
     const m = this.metaLevels || {};
     const ps = p.passives;
     const s = {
-      dmgMul: (1 + (m.might || 0) * 0.04) * (1 + (ps.might || 0) * 0.08),
+      dmgMul: (1 + (m.might || 0) * 0.04) * (1 + (ps.might || 0) * 0.08)
+        * (1 + (m.rift || 0) * 0.06) * Math.pow(1.03, p.rift || 0),
       cdMul: Math.max(0.34, 1 - (ps.haste || 0) * 0.07),
       speedMul: (1 + (m.swift || 0) * 0.025) * (1 + (ps.swift || 0) * 0.06),
       crit: Math.min(0.9, 0.04 + (m.crit || 0) * 0.03 + (ps.crit || 0) * 0.05),
@@ -179,7 +180,8 @@ export class WorldBase {
     } else if (this.mode === 'menu') {
       this.updateMenu(dt);
     }
-    if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 42);
+    if (this.reduceMotion) this.shake = 0;
+    else if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 42);
     this.render();
   }
 
@@ -1059,6 +1061,12 @@ export class WorldBase {
       this.pendingLevels++;
       p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.08);
     }
+    // Late in a long run the card pool runs dry. Apply the bonus cards at once
+    // so level-ups never stack into a pile of empty overlays.
+    while (this.pendingLevels > 6) {
+      this.pendingLevels--;
+      this.applyBonus(pick(this.bonusCards()));
+    }
     if (this.pendingLevels > 0 && this.mode === 'playing') {
       this.mode = 'levelup';
       this.choices = this.rollChoices();
@@ -1120,8 +1128,47 @@ export class WorldBase {
         tag: 'PASSIV',
       });
     }
+    if (!pool.length) return this.bonusCards();
     shuffle(pool);
-    return pool.slice(0, 3);
+    const out = pool.slice(0, 3);
+    if (out.length < 3) out.push(pick(this.bonusCards()));
+    return out;
+  }
+
+  // Uncapped rewards keep the level-up loop alive after every upgrade is maxed.
+  bonusCards() {
+    const gold = Math.round(20 + this.t / 4);
+    return [
+      {
+        key: 'bonus:heal', kind: 'heal', name: 'Reparatur', icon: '✚', color: '#86efac',
+        desc: 'Sofort 30% deines Lebens zurück.', tag: 'SOFORT-HILFE', level: 1, max: 0,
+      },
+      {
+        key: 'bonus:gold', kind: 'gold', name: 'Goldraub', icon: '◈', color: '#facc15',
+        desc: `Sofort +${gold} Gold für diesen Run.`, tag: 'SOFORT-HILFE', level: 1, max: 0, gold,
+      },
+      {
+        key: 'bonus:rift', kind: 'rift', name: 'Rift-Macht', icon: '✹', color: '#fb923c',
+        desc: 'Dauerhaft +3% Schaden in diesem Run. Kein Limit.', tag: 'UNBEGRENZT', level: 1, max: 0,
+      },
+    ];
+  }
+
+  applyBonus(card) {
+    const p = this.player;
+    if (!p || !card) return;
+    if (card.kind === 'heal') {
+      p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.3);
+      this.addText(p.x, p.y - 30, '+30% LEBEN', '#86efac', 18);
+    } else if (card.kind === 'gold') {
+      p.gold += card.gold || 0;
+      this.addText(p.x, p.y - 30, '+' + (card.gold || 0) + ' GOLD', '#fde047', 18);
+    } else if (card.kind === 'rift') {
+      p.rift = (p.rift || 0) + 1;
+      this.recalcStats();
+      this.addText(p.x, p.y - 30, 'RIFT-MACHT ' + p.rift, '#fb923c', 18);
+    }
+    this.addRing(p.x, p.y, 120, '#fde047', 0.45, 3);
   }
 
   choose(card) {
@@ -1139,6 +1186,8 @@ export class WorldBase {
       const before = p.maxHp;
       this.recalcStats();
       if (p.maxHp > before) p.hp = Math.min(p.maxHp, p.hp + (p.maxHp - before));
+    } else if (card.kind === 'heal' || card.kind === 'gold' || card.kind === 'rift') {
+      this.applyBonus(card);
     }
     sfx.upgrade();
     this.pendingLevels = Math.max(0, this.pendingLevels - 1);
