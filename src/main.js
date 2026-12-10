@@ -20,7 +20,6 @@ const game = new World(canvas, {
   levelup: showLevelUp,
   death: showDeath,
 });
-window.__neonrift = game;
 input.init(canvas);
 
 new ResizeObserver(() => game.resize()).observe(canvas);
@@ -30,7 +29,6 @@ function setOverlay(id) {
   for (const s of overlays) $(s).classList.toggle('hidden', s !== id);
   const hudVisible = !id || id === 'screenLevel' || id === 'screenPause';
   hud.classList.toggle('hidden', !hudVisible);
-  if (!id) $('hud').classList.remove('hidden');
 }
 
 /* ------------------------------------------------------------------- menu */
@@ -55,6 +53,10 @@ function startRun() {
   $('hudWeapons').innerHTML = '';
   bossKey = '';
   setOverlay(null);
+  pauseFromLevelup = false;
+  $('hintFloat').textContent = input.touch
+    ? 'Linke Hälfte ziehen · DASH-Knopf rechts'
+    : 'WASD / Pfeiltasten · Leertaste = Dash';
   $('hintFloat').classList.remove('gone');
   clearTimeout(hintTimer);
   hintTimer = setTimeout(() => $('hintFloat').classList.add('gone'), 6500);
@@ -78,7 +80,7 @@ function updateHud(h) {
   if (hudTick % 3 !== 0) return;
   $('hudHpText').textContent = `${h.hp} / ${h.maxHp}`;
   $('hudTime').textContent = formatTime(h.time);
-  $('hudKills').textContent = `${h.kills} Kills`;
+  $('hudKills').textContent = `${h.kills} ${h.kills === 1 ? 'Kill' : 'Kills'}`;
   $('hudGold').textContent = h.gold;
   $('hudLvl').textContent = h.level;
 
@@ -150,7 +152,7 @@ function pick(card) {
 
 /* ------------------------------------------------------------------- death */
 
-function showDeath(summary) {
+function bankRun(summary) {
   save.gold += summary.gold;
   save.stats.runs += 1;
   save.stats.kills += summary.kills;
@@ -158,6 +160,10 @@ function showDeath(summary) {
   save.stats.bestLevel = Math.max(save.stats.bestLevel || 1, summary.level);
   save.stats.bestGold = Math.max(save.stats.bestGold || 0, summary.gold);
   persist(save);
+}
+
+function showDeath(summary) {
+  bankRun(summary);
 
   $('deathTime').textContent = formatTime(summary.time);
   $('deathKills').textContent = summary.kills;
@@ -173,12 +179,8 @@ function quitRun() {
   const p = game.player;
   if (!p) return;
   const gold = Math.round(p.gold * game.diffCfg.gold);
-  save.gold += gold;
-  save.stats.runs += 1;
-  save.stats.kills += p.kills;
-  save.stats.bestTime = Math.max(save.stats.bestTime, Math.round(game.t));
-  save.stats.bestLevel = Math.max(save.stats.bestLevel || 1, p.level);
-  persist(save);
+  bankRun({ time: game.t, kills: p.kills, level: p.level, gold });
+  pauseFromLevelup = false;
   game.mode = 'menu';
   game.player = null;
   $('btnDash').classList.add('hidden');
@@ -188,15 +190,18 @@ function quitRun() {
 
 /* ------------------------------------------------------------------ pause */
 
+let pauseFromLevelup = false;
+
 function togglePause() {
-  if (game.mode === 'playing') {
+  if (game.mode === 'playing' || game.mode === 'levelup') {
+    pauseFromLevelup = game.mode === 'levelup';
     game.mode = 'paused';
     setOverlay('screenPause');
     sfx.ui();
   } else if (game.mode === 'paused') {
-    game.mode = 'playing';
+    game.mode = pauseFromLevelup ? 'levelup' : 'playing';
     input.clearDash();
-    setOverlay(null);
+    setOverlay(pauseFromLevelup ? 'screenLevel' : null);
     sfx.ui();
   }
 }
@@ -209,7 +214,7 @@ function renderShop() {
   grid.innerHTML = '';
   for (const def of META) {
     const lvl = save.meta[def.id] || 0;
-    const maxed = lvl >= def.max;
+    const maxed = def.repeatable ? false : lvl >= def.max;
     const cost = metaCost(def, lvl);
     const can = !maxed && save.gold >= cost;
     const el = document.createElement('div');
@@ -220,7 +225,7 @@ function renderShop() {
       <div class="shop-body">
         <div class="shop-name">${def.name}</div>
         <div class="shop-desc">${def.desc(lvl)}${maxed ? '' : ` <span class="next">→ ${def.desc(lvl + 1)}</span>`}</div>
-        <div class="shop-pips">${pips(lvl, def.max)}</div>
+        <div class="shop-pips">${def.repeatable ? `<span class="next">Lv. ${lvl}</span>` : pips(lvl, def.max)}</div>
       </div>
       <button class="buy" ${maxed || !can ? 'disabled' : ''}>${maxed ? 'MAX' : `◈ ${cost}`}</button>`;
     el.querySelector('button').addEventListener('click', () => buyMeta(def));
@@ -230,7 +235,7 @@ function renderShop() {
 
 function buyMeta(def) {
   const lvl = save.meta[def.id] || 0;
-  if (lvl >= def.max) return;
+  if (!def.repeatable && lvl >= def.max) return;
   const cost = metaCost(def, lvl);
   if (save.gold < cost) {
     sfx.hurt();
@@ -327,9 +332,13 @@ window.addEventListener('keydown', (e) => {
     if (card) pick(card);
     return;
   }
-  if ((k === 'escape' || k === 'p') && (game.mode === 'playing' || game.mode === 'paused')) {
+  if ((k === 'escape' || k === 'p') && (game.mode === 'playing' || game.mode === 'paused' || game.mode === 'levelup')) {
     togglePause();
   }
+});
+
+window.addEventListener('blur', () => {
+  if (game.mode === 'playing') togglePause();
 });
 
 document.addEventListener('visibilitychange', () => {

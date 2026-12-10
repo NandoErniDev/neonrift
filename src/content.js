@@ -144,6 +144,7 @@ export const META = [
   { id: 'fortune', name: 'Goldgier', icon: '◈', color: '#facc15', max: 8, base: 48, growth: 1.3, desc: (l) => `+${l * 6}% Gold` },
   { id: 'crit', name: 'Präzision', icon: '◇', color: '#fbbf24', max: 8, base: 55, growth: 1.32, desc: (l) => `+${l * 3}% Krit-Chance` },
   { id: 'revive', name: 'Wiederbelebung', icon: '♻', color: '#f472b6', max: 2, base: 220, growth: 2, desc: (l) => `${l} Extra-Leben` },
+  { id: 'rift', name: 'Rift-Macht', icon: '✹', color: '#fb923c', max: 0, repeatable: true, base: 300, growth: 1.16, desc: (l) => `+${l * 6}% Schaden, ohne Limit` },
 ];
 
 export const META_BY_ID = Object.fromEntries(META.map((m) => [m.id, m]));
