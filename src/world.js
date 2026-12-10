@@ -45,7 +45,30 @@ export class WorldBase {
     this.texts = [];
     this.rings = [];
     this.beams = [];
+    this.delayed = [];
+    this.trail = [];
+    this.hurtFlash = 0;
+    this.bossFlash = 0;
     this.grid = new Grid(96);
+
+    this.decor = [];
+    for (let i = 0; i < 70; i++) {
+      const pts = [];
+      const n = randInt(3, 6);
+      const bx = rand(120, ARENA - 120);
+      const by = rand(120, ARENA - 120);
+      const rr = rand(30, 130);
+      for (let j = 0; j < n; j++) {
+        const a = (j / n) * TAU + rand(-0.3, 0.3);
+        const d = rr * rand(0.6, 1.2);
+        pts.push({ x: bx + Math.cos(a) * d, y: by + Math.sin(a) * d });
+      }
+      this.decor.push({
+        pts,
+        color: pick(['#22d3ee', '#a78bfa', '#38bdf8', '#f472b6']),
+        a: rand(0.05, 0.14),
+      });
+    }
 
     this.stars = [];
     for (let i = 0; i < 220; i++) {
@@ -106,6 +129,10 @@ export class WorldBase {
     this.texts = [];
     this.rings = [];
     this.beams = [];
+    this.delayed = [];
+    this.trail = [];
+    this.hurtFlash = 0;
+    this.bossFlash = 0;
     this.nextBoss = 150;
     this.bossIndex = 0;
     this.spawnTimer = 0.6;
@@ -157,20 +184,24 @@ export class WorldBase {
     const s = {
       dmgMul: (1 + (m.might || 0) * 0.04) * (1 + (ps.might || 0) * 0.08)
         * (1 + (m.rift || 0) * 0.06) * Math.pow(1.03, p.rift || 0),
-      cdMul: Math.max(0.34, 1 - (ps.haste || 0) * 0.07),
+      cdMul: Math.max(0.3, 1 - (ps.haste || 0) * 0.07),
       speedMul: (1 + (m.swift || 0) * 0.025) * (1 + (ps.swift || 0) * 0.06),
       crit: Math.min(0.9, 0.04 + (m.crit || 0) * 0.03 + (ps.crit || 0) * 0.05),
-      critMul: 2,
+      critMul: 2 + (ps.critdmg || 0) * 0.15,
       pickup: 155 * (1 + (m.magnet || 0) * 0.1) * (1 + (ps.magnet || 0) * 0.18),
-      regen: (ps.regen || 0) * 0.4,
-      areaMul: 1 + (ps.area || 0) * 0.1,
+      regen: (ps.regen || 0) * 0.4 + (m.regen || 0) * 0.25,
+      areaMul: (1 + (ps.area || 0) * 0.1) * (1 + (m.area || 0) * 0.05),
       armor: Math.min(0.6, (ps.armor || 0) * 0.06),
       greed: (1 + (m.fortune || 0) * 0.06) * (1 + (ps.greed || 0) * 0.1),
+      xpMul: 1 + (ps.xp || 0) * 0.1,
+      dashMul: Math.max(0.4, 1 - (ps.dash || 0) * 0.08),
+      dodge: Math.min(0.3, (ps.dodge || 0) * 0.06),
     };
     p.stats = s;
     p.maxHp = 100 + (m.vigor || 0) * 10 + (ps.vigor || 0) * 12;
     p.hp = Math.min(p.hp, p.maxHp);
     p.speed = 205 * s.speedMul;
+    p.dashCdMax = 1.5 * s.dashMul;
   }
 
   frame(dt) {
@@ -202,6 +233,7 @@ export class WorldBase {
     this.updateMines(dt);
     this.updateFields(dt);
     this.updatePickups(dt);
+    this.updateDelayed(dt);
     this.updateFx(dt);
     this.updateCamera(dt);
 
@@ -226,7 +258,7 @@ export class WorldBase {
       const len = Math.hypot(dx, dy) || 1;
       p.dashDir = { x: dx / len, y: dy / len };
       p.dashTime = 0.17;
-      p.dashCd = 1.5;
+      p.dashCd = p.dashCdMax || 1.5;
       p.iframes = Math.max(p.iframes, 0.36);
       sfx.dash();
       for (let i = 0; i < 12; i++) {
@@ -246,6 +278,9 @@ export class WorldBase {
 
     p.x = clamp(p.x + p.vx * dt, 42, ARENA - 42);
     p.y = clamp(p.y + p.vy * dt, 42, ARENA - 42);
+
+    this.trail.unshift({ x: p.x, y: p.y, dash: p.dashTime > 0 });
+    if (this.trail.length > 14) this.trail.pop();
 
     const near = this.nearestEnemy(p.x, p.y, 1500);
     if (near) p.aim = Math.atan2(near.y - p.y, near.x - p.x);
@@ -276,14 +311,15 @@ export class WorldBase {
       const radius = s.radius * Math.sqrt(p.stats.areaMul);
       const spin = this.t * s.spin;
       w.bladePos = w.bladePos || [];
+      w.bladePos.length = s.blades;
       for (let i = 0; i < s.blades; i++) {
         const ang = spin + (i / s.blades) * TAU;
         const bx = p.x + Math.cos(ang) * radius;
         const by = p.y + Math.sin(ang) * radius;
         w.bladePos[i] = { x: bx, y: by };
-        for (const e of this.grid.near(bx, by, 26)) {
+        for (const e of this.grid.near(bx, by, s.bladeR + 16)) {
           if (e.dead || e.bladeCd > 0) continue;
-          const rr = e.r + 12;
+          const rr = e.r + s.bladeR * 0.8;
           if (dist2(bx, by, e.x, e.y) < rr * rr) {
             e.bladeCd = s.hitCd;
             this.dealDamage(e, s.dmg);
@@ -304,23 +340,32 @@ export class WorldBase {
         if (!targets.length) return false;
         for (const t of targets) {
           const ang = Math.atan2(t.y - p.y, t.x - p.x) + rand(-0.035, 0.035);
-          this.shoot(p.x, p.y, ang, s.speed, s.dmg, '#5eead4', 4);
+          this.shoot(p.x, p.y, ang, s.speed, s.dmg, '#5eead4', 4, s.pierce);
         }
         sfx.shoot();
         return true;
       }
       case 'nova': {
         const r = s.radius * area;
-        this.addRing(p.x, p.y, r, '#38bdf8', 0.45, 5);
-        this.shake = Math.max(this.shake, 5);
-        for (const e of this.enemies) {
-          if (e.dead) continue;
-          if (dist2(p.x, p.y, e.x, e.y) > (r + e.r) * (r + e.r)) continue;
-          const ang = Math.atan2(e.y - p.y, e.x - p.x);
-          e.kx += Math.cos(ang) * s.knock;
-          e.ky += Math.sin(ang) * s.knock;
-          this.dealDamage(e, s.dmg);
-        }
+        const ox = p.x;
+        const oy = p.y;
+        const blast = (mul, ring, width) => {
+          this.addRing(ox, oy, r * mul, ring, 0.45, width);
+          this.addRing(ox, oy, r * mul * 0.7, '#e0f2fe', 0.28, 2);
+          this.shake = Math.max(this.shake, 5 * mul);
+          for (const e of this.enemies) {
+            if (e.dead) continue;
+            const rr = r * mul + e.r;
+            if (dist2(ox, oy, e.x, e.y) > rr * rr) continue;
+            const ang = Math.atan2(e.y - oy, e.x - ox);
+            e.kx += Math.cos(ang) * s.knock * mul;
+            e.ky += Math.sin(ang) * s.knock * mul;
+            if (s.slow > 0) e.slow = Math.max(e.slow, s.slow);
+            this.dealDamage(e, s.dmg * mul);
+          }
+        };
+        blast(1, '#38bdf8', 5);
+        if (s.second) this.later(0.28, () => blast(0.75, '#a5f3fc', 3));
         sfx.shoot();
         return true;
       }
@@ -334,7 +379,9 @@ export class WorldBase {
           if (!cur || cur.dead) break;
           hit.add(cur);
           this.beams.push({ x1: fx, y1: fy, x2: cur.x, y2: cur.y, life: 0.16, max: 0.16, color: '#fbbf24', width: 3 });
+          if (s.slow > 0) cur.slow = Math.max(cur.slow, s.slow);
           this.dealDamage(cur, s.dmg);
+          this.addParticle(cur.x, cur.y, '#fde68a', rand(30, 120), rand(0, TAU), 0.3, 3);
           fx = cur.x;
           fy = cur.y;
           cur = this.nearestEnemyExcluding(fx, fy, s.jump, hit);
@@ -345,23 +392,31 @@ export class WorldBase {
       case 'rail': {
         const t = this.nearestEnemy(p.x, p.y, 1600);
         if (!t) return false;
-        const ang = Math.atan2(t.y - p.y, t.x - p.x);
-        const dx = Math.cos(ang);
-        const dy = Math.sin(ang);
         const width = s.width * Math.sqrt(area);
-        for (const e of this.enemies) {
-          if (e.dead) continue;
-          const rx = e.x - p.x;
-          const ry = e.y - p.y;
-          const proj = rx * dx + ry * dy;
-          if (proj < -50 || proj > s.range) continue;
-          const perp = Math.abs(-rx * dy + ry * dx);
-          if (perp < width * 0.5 + e.r) this.dealDamage(e, s.dmg);
+        const fireBeam = (target, mul) => {
+          const ang = Math.atan2(target.y - p.y, target.x - p.x);
+          const dx = Math.cos(ang);
+          const dy = Math.sin(ang);
+          for (const e of this.enemies) {
+            if (e.dead) continue;
+            const rx = e.x - p.x;
+            const ry = e.y - p.y;
+            const proj = rx * dx + ry * dy;
+            if (proj < -50 || proj > s.range) continue;
+            const perp = Math.abs(-rx * dy + ry * dx);
+            if (perp < width * 0.5 + e.r) this.dealDamage(e, s.dmg * mul);
+          }
+          this.beams.push({
+            x1: p.x, y1: p.y, x2: p.x + dx * s.range, y2: p.y + dy * s.range,
+            life: 0.24, max: 0.24, color: '#fb7185', width,
+          });
+          if (s.blast) this.later(0.1, () => this.explode(p.x + dx * 520, p.y + dy * 520, s.blast * area, s.dmg * 0.4));
+        };
+        fireBeam(t, 1);
+        if (s.beams > 1) {
+          const second = this.nearestEnemyExcluding(p.x, p.y, 1600, new Set([t]));
+          if (second) this.later(0.12, () => fireBeam(second, 0.75));
         }
-        this.beams.push({
-          x1: p.x, y1: p.y, x2: p.x + dx * s.range, y2: p.y + dy * s.range,
-          life: 0.24, max: 0.24, color: '#fb7185', width,
-        });
         this.shake = Math.max(this.shake, 8);
         sfx.boom();
         return true;
@@ -377,7 +432,7 @@ export class WorldBase {
             x: p.x, y: p.y,
             vx: Math.cos(ang) * 420, vy: Math.sin(ang) * 420,
             r: 5, dmg: s.dmg, life: 2.8, color: '#f472b6',
-            pierce: 0, hits: new Set(), homing: 3.6, target: t,
+            pierce: 0, hits: new Set(), homing: s.homing, target: t,
             splash: s.splash * area,
           });
         }
@@ -385,24 +440,28 @@ export class WorldBase {
         return true;
       }
       case 'mine': {
-        const ang = rand(0, TAU);
-        const d = rand(26, 76);
-        this.mines.push({
-          x: p.x + Math.cos(ang) * d,
-          y: p.y + Math.sin(ang) * d,
-          arm: s.arm, t: 0, dmg: s.dmg,
-          radius: s.radius * area, slow: s.slow, duration: s.duration,
-          dead: false,
-        });
+        for (let i = 0; i < s.count; i++) {
+          const ang = rand(0, TAU);
+          const d = rand(26, 76);
+          this.mines.push({
+            x: p.x + Math.cos(ang) * d,
+            y: p.y + Math.sin(ang) * d,
+            arm: s.arm, t: 0, dmg: s.dmg,
+            radius: s.radius * area, slow: s.slow, duration: s.duration,
+            dead: false,
+          });
+        }
         return true;
       }
       case 'void': {
-        const t = this.nearestEnemy(p.x, p.y, 820);
-        if (!t) return false;
-        this.fields.push({
-          x: t.x, y: t.y, r: s.radius * area, pull: s.pull,
-          dmg: s.dmg, tick: s.tick, t: s.tick, life: s.duration, dead: false,
-        });
+        const targets = this.nearestEnemies(s.count, 820);
+        if (!targets.length) return false;
+        for (const t of targets) {
+          this.fields.push({
+            x: t.x, y: t.y, r: s.radius * area, pull: s.pull,
+            dmg: s.dmg, tick: s.tick, t: s.tick, life: s.duration, dead: false,
+          });
+        }
         return true;
       }
       default:
@@ -568,6 +627,8 @@ export class WorldBase {
       }
       b.x += b.vx * dt;
       b.y += b.vy * dt;
+      b.px = b.x - b.vx * dt;
+      b.py = b.y - b.vy * dt;
       if (b.x < 0 || b.y < 0 || b.x > ARENA || b.y > ARENA) {
         b.dead = true;
         continue;
@@ -692,7 +753,25 @@ export class WorldBase {
     this.pickups = this.pickups.filter((g) => !g.dead);
   }
 
+  later(delay, fn) {
+    this.delayed.push({ t: delay, fn });
+  }
+
+  updateDelayed(dt) {
+    if (!this.delayed.length) return;
+    for (const d of this.delayed) {
+      d.t -= dt;
+      if (d.t <= 0 && !d.done) {
+        d.done = true;
+        d.fn();
+      }
+    }
+    this.delayed = this.delayed.filter((d) => !d.done);
+  }
+
   updateFx(dt) {
+    this.hurtFlash = Math.max(0, this.hurtFlash - dt * 2.4);
+    this.bossFlash = Math.max(0, this.bossFlash - dt * 1.6);
     for (const q of this.particles) {
       q.life -= dt;
       q.x += q.vx * dt;
@@ -872,6 +951,7 @@ export class WorldBase {
     };
     this.enemies.push(b);
     this.shake = Math.max(this.shake, 18);
+    this.bossFlash = 1;
     this.addText(b.x, b.y - 90, 'WÄCHTER  ' + (idx + 1), '#fb7185', 26);
     this.addRing(b.x, b.y, 220, '#f43f5e', 0.8, 6);
     sfx.boss();
@@ -883,6 +963,7 @@ export class WorldBase {
     if (this.bullets.length >= MAX_BULLETS) return;
     this.bullets.push({
       x, y,
+      px: x, py: y,
       vx: Math.cos(ang) * speed,
       vy: Math.sin(ang) * speed,
       r, dmg, color, pierce,
@@ -961,7 +1042,14 @@ export class WorldBase {
     const p = this.player;
     if (!p || this.mode !== 'playing') return;
     if (p.iframes > 0 || p.dashTime > 0) return;
+    if (p.stats.dodge > 0 && Math.random() < p.stats.dodge) {
+      p.iframes = 0.35;
+      this.addText(p.x, p.y - 28, 'AUSGEWICHEN', '#f9a8d4', 15);
+      this.addRing(p.x, p.y, 60, '#f9a8d4', 0.3, 2);
+      return;
+    }
     const dmg = amount * (1 - p.stats.armor);
+    this.hurtFlash = 1;
     p.hp -= dmg;
     p.iframes = 0.85;
     this.shake = Math.max(this.shake, 12);
@@ -1053,7 +1141,7 @@ export class WorldBase {
 
   addXP(v) {
     const p = this.player;
-    p.xp += v;
+    p.xp += v * (p.stats.xpMul || 1);
     while (p.xp >= p.xpNeed) {
       p.xp -= p.xpNeed;
       p.level++;
@@ -1091,7 +1179,7 @@ export class WorldBase {
         color: def.color,
         level: w.level + 1,
         max: def.max,
-        desc: def.blurb,
+        desc: def.up ? def.up(w.level + 1) : def.blurb,
         tag: 'WAFFE  Lv.' + (w.level + 1),
       });
     }
@@ -1280,7 +1368,7 @@ export class WorldBase {
       gold: p.gold,
       weapons: p.weapons.map((w) => ({ id: w.id, level: w.level })),
       boss: boss ? { hp: Math.max(0, boss.hp), max: boss.maxHp, name: 'WÄCHTER ' + (boss.idx + 1) } : null,
-      dash: 1 - clamp(p.dashCd / 1.5, 0, 1),
+      dash: 1 - clamp(p.dashCd / (p.dashCdMax || 1.5), 0, 1),
       revives: p.revives,
     };
   }
