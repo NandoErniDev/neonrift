@@ -25,23 +25,29 @@ function bakeEnemySprite(kind, elite, flashVariant) {
 
   if (!flashVariant) {
     g.globalCompositeOperation = 'lighter';
-    drawGlow(g, col, cx, cy, size / 2, elite ? 0.55 : 0.42);
+    drawGlow(g, col, cx, cy, size / 2, elite ? 0.95 : 0.85);
+    drawGlow(g, col, cx, cy, baseR * 1.9, 0.6);
     g.globalCompositeOperation = 'source-over';
   }
 
   const grd = g.createLinearGradient(cx - baseR, cy - baseR, cx + baseR, cy + baseR);
-  grd.addColorStop(0, flashVariant ? '#ffffff' : hexA(col, 0.8));
-  grd.addColorStop(0.5, flashVariant ? '#ffffff' : hexA(col, 0.24));
-  grd.addColorStop(1, flashVariant ? '#ffffff' : 'rgba(3,7,18,0.92)');
+  grd.addColorStop(0, flashVariant ? '#ffffff' : hexA(col, 0.95));
+  grd.addColorStop(0.5, flashVariant ? '#ffffff' : hexA(col, 0.5));
+  grd.addColorStop(1, flashVariant ? '#ffffff' : 'rgba(4,8,22,0.95)');
   g.fillStyle = grd;
   const baseRot = kind === 'runner' ? 0 : Math.PI / 6;
   polyPath(g, cx, cy, baseR, def.sides, baseRot);
   g.fill();
 
   if (!flashVariant) {
-    g.lineWidth = Math.max(1.2, baseR * 0.13);
-    g.strokeStyle = hexA(col, 0.95);
+    g.lineWidth = Math.max(1.6, baseR * 0.17);
+    g.strokeStyle = hexA(col, 1);
     polyPath(g, cx, cy, baseR, def.sides, baseRot);
+    g.stroke();
+
+    g.lineWidth = Math.max(0.8, baseR * 0.06);
+    g.strokeStyle = hexA('#ffffff', 0.55);
+    polyPath(g, cx, cy, baseR * 0.92, def.sides, baseRot);
     g.stroke();
 
     g.lineWidth = 1;
@@ -210,17 +216,28 @@ export class Renderer {
     const y0 = Math.floor(this.cam.y / step) * step;
     const y1 = this.cam.y + this.h;
 
-    // decorative rift shards on the floor
+    // decorative rift shards on the floor (small and dim, they are only texture)
     for (const d of this.decor) {
       const p0 = d.pts[0];
-      if (!this.inView(p0.x, p0.y, 220)) continue;
+      if (!this.inView(p0.x, p0.y, 160)) continue;
+      let cx0 = 0;
+      let cy0 = 0;
+      for (const q of d.pts) {
+        cx0 += q.x;
+        cy0 += q.y;
+      }
+      cx0 /= d.pts.length;
+      cy0 /= d.pts.length;
+      const k = 0.42;
       ctx.beginPath();
-      ctx.moveTo(d.pts[0].x, d.pts[0].y);
-      for (let i = 1; i < d.pts.length; i++) ctx.lineTo(d.pts[i].x, d.pts[i].y);
+      ctx.moveTo(cx0 + (d.pts[0].x - cx0) * k, cy0 + (d.pts[0].y - cy0) * k);
+      for (let i = 1; i < d.pts.length; i++) {
+        ctx.lineTo(cx0 + (d.pts[i].x - cx0) * k, cy0 + (d.pts[i].y - cy0) * k);
+      }
       ctx.closePath();
-      ctx.fillStyle = hexA(d.color, d.a * 0.55);
+      ctx.fillStyle = hexA(d.color, d.a * 0.3);
       ctx.fill();
-      ctx.strokeStyle = hexA(d.color, d.a * 1.8);
+      ctx.strokeStyle = hexA(d.color, d.a * 1.1);
       ctx.lineWidth = 1;
       ctx.stroke();
     }
